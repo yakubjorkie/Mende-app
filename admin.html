@@ -49,7 +49,6 @@ button{
   cursor:pointer;
 }
 button.secondary{background:#34465f}
-button.danger{background:#a93232}
 .hidden{display:none}
 #message{padding:12px;margin:10px 0;border-radius:8px}
 .code{
@@ -59,7 +58,6 @@ button.danger{background:#a93232}
   border-radius:8px;
   overflow-wrap:anywhere;
 }
-small{color:#bdc9d8}
 </style>
 </head>
 
@@ -73,11 +71,11 @@ small{color:#bdc9d8}
 
 <div id="message"></div>
 
-<section id="login" class="card">
+<section id="loginPanel" class="card">
 <h2>Owner Login</h2>
-<input id="email" type="email" placeholder="Admin email">
-<input id="password" type="password" placeholder="Admin password">
-<button onclick="login()">Login Securely</button>
+<input id="email" type="email" placeholder="Admin email" autocomplete="username">
+<input id="password" type="password" placeholder="Admin password" autocomplete="current-password">
+<button type="button" id="loginButton">Login Securely</button>
 </section>
 
 <section id="dashboard" class="hidden">
@@ -85,25 +83,24 @@ small{color:#bdc9d8}
 <div class="card">
 <h2>Welcome, Administrator!</h2>
 <p>Manage your Premium membership codes here.</p>
-<button class="secondary" onclick="logout()">Sign Out</button>
+<button type="button" class="secondary" id="logoutButton">Sign Out</button>
 </div>
 
 <div class="card">
 <h2>Generate Premium Codes</h2>
-
 <label>Number of codes (1–100)</label>
 <input id="quantity" type="number" min="1" max="100" value="10">
 
 <label>Validity in days</label>
 <input id="days" type="number" min="1" max="3650" value="30">
 
-<button onclick="generateCodes()">Generate Codes</button>
+<button type="button" id="generateButton">Generate Codes</button>
 <div id="generated"></div>
 </div>
 
 <div class="card">
 <h2>Premium Code Records</h2>
-<button onclick="loadCodes()">Refresh Records</button>
+<button type="button" id="refreshButton">Refresh Records</button>
 <div id="records"></div>
 </div>
 
@@ -114,179 +111,245 @@ small{color:#bdc9d8}
 const SUPABASE_URL = "https://hvhqakzvhdtdjfqyihet.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_xX4bwP7v-KMefkkgx2YH2Q_LbpdpaMS";
 
-const supabase = window.supabase.createClient(
+if (!window.supabase) {
+  document.getElementById("message").textContent =
+    "Supabase library failed to load. Please refresh the page.";
+  throw new Error("Supabase library not found.");
+}
+
+const supabaseClient = window.supabase.createClient(
   SUPABASE_URL,
   SUPABASE_ANON_KEY
 );
 
-function message(text){
-  document.getElementById("message").textContent=text;
+function message(text) {
+  document.getElementById("message").textContent = text;
 }
 
-async function login(){
-  const email=document.getElementById("email").value.trim();
-  const password=document.getElementById("password").value;
+function showDashboard() {
+  document.getElementById("loginPanel").classList.add("hidden");
+  document.getElementById("dashboard").classList.remove("hidden");
+}
 
+function showLogin() {
+  document.getElementById("dashboard").classList.add("hidden");
+  document.getElementById("loginPanel").classList.remove("hidden");
+}
+
+async function handleLogin() {
+  const email = document.getElementById("email").value.trim();
+  const password = document.getElementById("password").value;
+  const button = document.getElementById("loginButton");
+
+  if (!email || !password) {
+    message("Please enter your email and password.");
+    return;
+  }
+
+  button.disabled = true;
   message("Signing in...");
 
-  const {data,error}=await supabase.auth.signInWithPassword({
-    email,password
-  });
+  try {
+    const { data, error } =
+      await supabaseClient.auth.signInWithPassword({
+        email: email,
+        password: password
+      });
 
-  if(error){
+    if (error) throw error;
+
+    showDashboard();
+    message("Login successful!");
+
+    await loadCodes();
+
+  } catch (error) {
+    message("Login failed: " + error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function logout() {
+  message("Signing out...");
+
+  const { error } = await supabaseClient.auth.signOut();
+
+  if (error) {
     message(error.message);
     return;
   }
 
-  showDashboard();
-  message("Login successful!");
-  loadCodes();
-}
-
-function showDashboard(){
-  document.getElementById("login").classList.add("hidden");
-  document.getElementById("dashboard").classList.remove("hidden");
-}
-
-async function logout(){
-  await supabase.auth.signOut();
-  document.getElementById("dashboard").classList.add("hidden");
-  document.getElementById("login").classList.remove("hidden");
+  showLogin();
   message("You have signed out.");
 }
 
-async function callAdmin(action,extra={}){
-  const {data:{session}}=await supabase.auth.getSession();
+async function callAdmin(action, extra = {}) {
+  const { data, error } = await supabaseClient.auth.getSession();
 
-  if(!session){
+  if (error) throw error;
+
+  const session = data.session;
+
+  if (!session) {
     throw new Error("Please sign in first.");
   }
 
-  const response=await fetch(
-    SUPABASE_URL+"/functions/v1/quick-action",
+  const response = await fetch(
+    SUPABASE_URL + "/functions/v1/quick-action",
     {
-      method:"POST",
-      headers:{
-        "Content-Type":"application/json",
-        "Authorization":"Bearer "+session.access_token,
-        "apikey":SUPABASE_ANON_KEY
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + session.access_token,
+        "apikey": SUPABASE_ANON_KEY
       },
-      body:JSON.stringify({action,...extra})
+      body: JSON.stringify({ action, ...extra })
     }
   );
 
-  const result=await response.json();
+  const result = await response.json();
 
-  if(!response.ok || !result.success){
+  if (!response.ok || !result.success) {
     throw new Error(result.error || "Request failed.");
   }
 
   return result;
 }
 
-async function generateCodes(){
-  const quantity=Number(document.getElementById("quantity").value);
-  const expires_days=Number(document.getElementById("days").value);
+async function generateCodes() {
+  const quantity = Number(document.getElementById("quantity").value);
+  const expires_days = Number(document.getElementById("days").value);
 
-  if(!Number.isInteger(quantity)||quantity<1||quantity>100){
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
     message("Enter between 1 and 100 codes.");
     return;
   }
 
-  if(!Number.isInteger(expires_days)||expires_days<1||expires_days>3650){
+  if (!Number.isInteger(expires_days) || expires_days < 1 || expires_days > 3650) {
     message("Enter a validity between 1 and 3650 days.");
     return;
   }
 
   message("Generating your Premium codes...");
 
-  try{
-    const result=await callAdmin("generate",{
-      quantity,expires_days
+  try {
+    const result = await callAdmin("generate", {
+      quantity,
+      expires_days
     });
 
-    const output=document.getElementById("generated");
-    output.innerHTML="<h3>New Premium Codes</h3>";
+    const output = document.getElementById("generated");
+    output.innerHTML = "<h3>New Premium Codes</h3>";
 
-    result.codes.forEach(code=>{
-      const item=document.createElement("div");
-      item.className="code";
-      item.textContent=code;
+    result.codes.forEach(code => {
+      const item = document.createElement("div");
+      item.className = "code";
+      item.textContent = code;
       output.appendChild(item);
     });
 
-    const copy=document.createElement("button");
-    copy.textContent="Copy All Codes";
-    copy.onclick=()=>navigator.clipboard.writeText(
-      result.codes.join("\n")
-    );
+    const copy = document.createElement("button");
+    copy.textContent = "Copy All Codes";
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(result.codes.join("\n"));
+        message("Codes copied successfully!");
+      } catch (error) {
+        message("Could not copy codes. Please copy them manually.");
+      }
+    };
     output.appendChild(copy);
 
-    const download=document.createElement("button");
-    download.textContent="Download Codes";
-    download.onclick=()=>{
-      const blob=new Blob([result.codes.join("\n")],{
-        type:"text/plain"
+    const download = document.createElement("button");
+    download.textContent = "Download Codes";
+    download.onclick = () => {
+      const blob = new Blob([result.codes.join("\n")], {
+        type: "text/plain"
       });
-      const url=URL.createObjectURL(blob);
-      const a=document.createElement("a");
-      a.href=url;
-      a.download="Y-Jorkie-Premium-Codes.txt";
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "Y-Jorkie-Premium-Codes.txt";
       a.click();
       URL.revokeObjectURL(url);
     };
     output.appendChild(download);
 
     message("Success! Save your codes safely. They are shown only once.");
-    loadCodes();
+    await loadCodes();
 
-  }catch(error){
+  } catch (error) {
     message(error.message);
   }
 }
 
-async function loadCodes(){
-  const records=document.getElementById("records");
-  records.textContent="Loading records...";
+async function loadCodes() {
+  const records = document.getElementById("records");
+  records.textContent = "Loading records...";
 
-  try{
-    const result=await callAdmin("list");
-    records.innerHTML="";
+  try {
+    const result = await callAdmin("list");
+    records.innerHTML = "";
 
-    if(!result.codes.length){
-      records.textContent="No Premium codes yet.";
+    if (!result.codes || !result.codes.length) {
+      records.textContent = "No Premium codes yet.";
       return;
     }
 
-    result.codes.forEach(code=>{
-      const item=document.createElement("div");
-      item.className="code";
+    result.codes.forEach(code => {
+      const item = document.createElement("div");
+      item.className = "code";
 
-      const status=code.is_active ? "Active" : "Inactive";
+      const status = code.is_active ? "Active" : "Inactive";
 
-      item.textContent=
-        "ID: "+code.id+
-        " | Validity: "+code.expires_days+" days"+
-        " | Status: "+status+
-        " | Redeemed: "+(code.redeemed_by ? "Yes" : "No")+
-        " | Created: "+new Date(code.created_at).toLocaleDateString();
+      item.textContent =
+        "ID: " + code.id +
+        " | Validity: " + code.expires_days + " days" +
+        " | Status: " + status +
+        " | Redeemed: " + (code.redeemed_by ? "Yes" : "No") +
+        " | Created: " + new Date(code.created_at).toLocaleDateString();
 
       records.appendChild(item);
     });
 
-  }catch(error){
-    records.textContent=error.message;
+  } catch (error) {
+    records.textContent = error.message;
   }
 }
 
-supabase.auth.onAuthStateChange((event,session)=>{
-  if(session){
+document.getElementById("loginButton").addEventListener("click", handleLogin);
+document.getElementById("logoutButton").addEventListener("click", logout);
+document.getElementById("generateButton").addEventListener("click", generateCodes);
+document.getElementById("refreshButton").addEventListener("click", loadCodes);
+
+supabaseClient.auth.onAuthStateChange((event, session) => {
+  if (session) {
     showDashboard();
-  }else{
-    document.getElementById("dashboard").classList.add("hidden");
-    document.getElementById("login").classList.remove("hidden");
+  } else {
+    showLogin();
   }
 });
+
+async function restoreSession() {
+  try {
+    const { data, error } = await supabaseClient.auth.getSession();
+
+    if (error) throw error;
+
+    if (data.session) {
+      showDashboard();
+      await loadCodes();
+    } else {
+      showLogin();
+    }
+  } catch (error) {
+    message("Session error: " + error.message);
+  }
+}
+
+restoreSession();
 </script>
 
 </body>
