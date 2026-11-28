@@ -1,0 +1,293 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Y Jorkie Mende Teaching - Admin</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;
+  font-family:Arial,sans-serif;
+  background:#101827;
+  color:white;
+  padding:20px;
+}
+.container{max-width:650px;margin:auto}
+header{
+  text-align:center;
+  padding:25px 10px;
+  background:#087e66;
+  border-radius:15px;
+  margin-bottom:20px;
+}
+h1{font-size:25px;margin:5px}
+.card{
+  background:#1e293b;
+  padding:20px;
+  border-radius:14px;
+  margin-bottom:18px;
+}
+h2{font-size:19px;color:#45d6b0}
+input,button{
+  width:100%;
+  padding:13px;
+  margin:8px 0;
+  border-radius:8px;
+  border:none;
+  font-size:15px;
+}
+input{background:#fff;color:#111}
+button{
+  background:#079b78;
+  color:white;
+  font-weight:bold;
+  cursor:pointer;
+}
+button.secondary{background:#34465f}
+button.danger{background:#a93232}
+.hidden{display:none}
+#message{padding:12px;margin:10px 0;border-radius:8px}
+.code{
+  background:#111c2e;
+  padding:12px;
+  margin:8px 0;
+  border-radius:8px;
+  overflow-wrap:anywhere;
+}
+small{color:#bdc9d8}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<header>
+<h1>Y Jorkie Mende Teaching</h1>
+<p>Private Administration Panel</p>
+</header>
+
+<div id="message"></div>
+
+<section id="login" class="card">
+<h2>Owner Login</h2>
+<input id="email" type="email" placeholder="Admin email">
+<input id="password" type="password" placeholder="Admin password">
+<button onclick="login()">Login Securely</button>
+</section>
+
+<section id="dashboard" class="hidden">
+
+<div class="card">
+<h2>Welcome, Administrator!</h2>
+<p>Manage your Premium membership codes here.</p>
+<button class="secondary" onclick="logout()">Sign Out</button>
+</div>
+
+<div class="card">
+<h2>Generate Premium Codes</h2>
+
+<label>Number of codes (1–100)</label>
+<input id="quantity" type="number" min="1" max="100" value="10">
+
+<label>Validity in days</label>
+<input id="days" type="number" min="1" max="3650" value="30">
+
+<button onclick="generateCodes()">Generate Codes</button>
+<div id="generated"></div>
+</div>
+
+<div class="card">
+<h2>Premium Code Records</h2>
+<button onclick="loadCodes()">Refresh Records</button>
+<div id="records"></div>
+</div>
+
+</section>
+</div>
+
+<script>
+const SUPABASE_URL = "https://hvhqakzvhdtdjfqyihet.supabase.co/rest/v1/";
+const SUPABASE_ANON_KEY = "sb_publishable_xX4bwP7v-KMefkkgx2YH2Q_LbpdpaMS";
+
+const supabase = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_ANON_KEY
+);
+
+function message(text){
+  document.getElementById("message").textContent=text;
+}
+
+async function login(){
+  const email=document.getElementById("email").value.trim();
+  const password=document.getElementById("password").value;
+
+  message("Signing in...");
+
+  const {data,error}=await supabase.auth.signInWithPassword({
+    email,password
+  });
+
+  if(error){
+    message(error.message);
+    return;
+  }
+
+  showDashboard();
+  message("Login successful!");
+  loadCodes();
+}
+
+function showDashboard(){
+  document.getElementById("login").classList.add("hidden");
+  document.getElementById("dashboard").classList.remove("hidden");
+}
+
+async function logout(){
+  await supabase.auth.signOut();
+  document.getElementById("dashboard").classList.add("hidden");
+  document.getElementById("login").classList.remove("hidden");
+  message("You have signed out.");
+}
+
+async function callAdmin(action,extra={}){
+  const {data:{session}}=await supabase.auth.getSession();
+
+  if(!session){
+    throw new Error("Please sign in first.");
+  }
+
+  const response=await fetch(
+    SUPABASE_URL+"/functions/v1/quick-action",
+    {
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json",
+        "Authorization":"Bearer "+session.access_token,
+        "apikey":SUPABASE_ANON_KEY
+      },
+      body:JSON.stringify({action,...extra})
+    }
+  );
+
+  const result=await response.json();
+
+  if(!response.ok || !result.success){
+    throw new Error(result.error || "Request failed.");
+  }
+
+  return result;
+}
+
+async function generateCodes(){
+  const quantity=Number(document.getElementById("quantity").value);
+  const expires_days=Number(document.getElementById("days").value);
+
+  if(!Number.isInteger(quantity)||quantity<1||quantity>100){
+    message("Enter between 1 and 100 codes.");
+    return;
+  }
+
+  if(!Number.isInteger(expires_days)||expires_days<1||expires_days>3650){
+    message("Enter a validity between 1 and 3650 days.");
+    return;
+  }
+
+  message("Generating your Premium codes...");
+
+  try{
+    const result=await callAdmin("generate",{
+      quantity,expires_days
+    });
+
+    const output=document.getElementById("generated");
+    output.innerHTML="<h3>New Premium Codes</h3>";
+
+    result.codes.forEach(code=>{
+      const item=document.createElement("div");
+      item.className="code";
+      item.textContent=code;
+      output.appendChild(item);
+    });
+
+    const copy=document.createElement("button");
+    copy.textContent="Copy All Codes";
+    copy.onclick=()=>navigator.clipboard.writeText(
+      result.codes.join("\n")
+    );
+    output.appendChild(copy);
+
+    const download=document.createElement("button");
+    download.textContent="Download Codes";
+    download.onclick=()=>{
+      const blob=new Blob([result.codes.join("\n")],{
+        type:"text/plain"
+      });
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement("a");
+      a.href=url;
+      a.download="Y-Jorkie-Premium-Codes.txt";
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+    output.appendChild(download);
+
+    message("Success! Save your codes safely. They are shown only once.");
+    loadCodes();
+
+  }catch(error){
+    message(error.message);
+  }
+}
+
+async function loadCodes(){
+  const records=document.getElementById("records");
+  records.textContent="Loading records...";
+
+  try{
+    const result=await callAdmin("list");
+    records.innerHTML="";
+
+    if(!result.codes.length){
+      records.textContent="No Premium codes yet.";
+      return;
+    }
+
+    result.codes.forEach(code=>{
+      const item=document.createElement("div");
+      item.className="code";
+
+      const status=code.is_active ? "Active" : "Inactive";
+
+      item.textContent=
+        "ID: "+code.id+
+        " | Validity: "+code.expires_days+" days"+
+        " | Status: "+status+
+        " | Redeemed: "+(code.redeemed_by ? "Yes" : "No")+
+        " | Created: "+new Date(code.created_at).toLocaleDateString();
+
+      records.appendChild(item);
+    });
+
+  }catch(error){
+    records.textContent=error.message;
+  }
+}
+
+supabase.auth.onAuthStateChange((event,session)=>{
+  if(session){
+    showDashboard();
+  }else{
+    document.getElementById("dashboard").classList.add("hidden");
+    document.getElementById("login").classList.remove("hidden");
+  }
+});
+</script>
+
+</body>
+</html>
