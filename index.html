@@ -754,7 +754,7 @@ async function loadMusic(){
     await ensureStudentSession();
     const {data,error}=await supabaseClient
       .from('songs')
-      .select('id,title,artist,file_path,batch,access_level')
+      .select('id,title,artist,file_path,access_level')
       .order('artist',{ascending:true})
       .order('title',{ascending:true});
     if(error) throw error;
